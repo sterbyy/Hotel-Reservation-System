@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f1ea">
+  <title>Морской бриз — бронирование номеров</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <a href="#" class="logo" data-screen="1">Морской бриз</a>
+    <nav aria-label="Основная навигация"><a href="#" data-screen="1">Поиск</a><a href="#" data-screen="2">Номера</a><button class="out" type="button" id="login">Войти</button></nav>
+  </header>
+  <main class="wrap">
+    <section class="screen on" id="s1">
+      <h1>Найдите номер у моря</h1>
+      <p class="lead">Выберите даты и количество гостей — покажем свободные номера.</p>
+      <form class="search" id="search-form">
+        <label class="f city">Город или отель<input type="text" id="city" autocomplete="off"></label>
+        <label class="f">Заезд<input type="date" id="check-in" required></label>
+        <label class="f">Выезд<input type="date" id="check-out" required></label>
+        <label class="f guests">Гостей<input type="number" id="guests" value="2" min="1" max="100" required></label>
+        <button class="btn" type="submit">Найти</button>
+      </form>
+      <p class="notice" id="home-message" role="status"></p>
+      <h2>Популярные номера</h2>
+      <div class="grid" id="popular"></div>
+    </section>
+
+    <section class="screen" id="s2">
+      <div class="bar"><div id="search-summary"></div><button class="out" type="button" data-screen="1">Изменить поиск</button></div>
+      <div class="res">
+        <aside class="fl"><b>Фильтры</b>
+          <label class="f">Цена до, ₸<input type="number" id="max-price" min="0" step="500" placeholder="Без ограничения"></label>
+          <label class="chk" title="API каталога не содержит признака вида из номера"><input type="checkbox" id="sea" disabled> Только вид на море</label>
+        </aside>
+        <div class="list"><div class="mut" id="count"></div><div id="results" class="list"></div></div>
+      </div>
+    </section>
+
+    <section class="screen" id="s3">
+      <div class="back mut"><a href="#" data-screen="2">← Результаты</a></div>
+      <div class="room">
+        <div class="main">
+          <div class="big" id="big" aria-label="Фотографии номера"><span class="tag" id="photo-label">Фото номера</span><div class="arrows"><button type="button" id="prev" aria-label="Предыдущее изображение">‹</button><button type="button" id="next" aria-label="Следующее изображение">›</button></div></div>
+          <div class="th" id="thumbs" aria-label="Миниатюры изображений"></div>
+          <h1 id="room-name"></h1><div class="mut" id="room-facts"></div><p id="room-description" class="description"></p><div class="chips" id="amenities"></div>
+        </div>
+        <aside class="bk">
+          <div class="price" id="room-price"></div>
+          <label class="f">Заезд<input type="date" id="book-in"></label>
+          <label class="f">Выезд<input type="date" id="book-out"></label>
+          <label class="f">Гостей<input type="number" id="book-guests" min="1" value="2"></label>
+          <label class="f">Электронная почта<input type="email" id="book-email" required maxlength="320" autocomplete="email" placeholder="name@example.com"></label>
+          <div class="sum"><span id="nights"></span><b id="total"></b></div>
+          <button class="btn" type="button" id="book">Забронировать</button>
+          <div class="ok" id="booking-message" role="status"></div>
+          <div class="payment-actions" id="payment-actions" hidden>
+            <b>Демонстрационная оплата</b>
+            <p class="mut">Банковские данные не запрашиваются; реального списания нет.</p>
+            <button class="btn" type="button" id="pay">Подтвердить демооплату</button>
+            <button class="out" type="button" id="decline">Симулировать отказ</button>
+            <p class="ok" id="payment-message" role="status" aria-live="polite"></p>
+            <button class="out" type="button" id="download-receipt" hidden>Скачать PDF-чек</button>
+            <button class="out" type="button" id="resend-receipt" hidden>Повторно отправить чек</button>
+          </div>
+          <div class="note">Бронирование будет отправлено в систему отеля</div>
+        </aside>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

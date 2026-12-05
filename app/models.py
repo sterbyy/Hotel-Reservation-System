@@ -1,8 +1,19 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, LargeBinary, Numeric, String, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -60,6 +71,9 @@ class Booking(Base):
     status: Mapped[str] = mapped_column(String(16))
     total_price: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     access_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # Nullable only for bookings created before email collection was introduced.
+    email: Mapped[str | None] = mapped_column(String(320))
+    confirmation_email_sent: Mapped[bool | None]
 
 
 class Payment(Base):
@@ -80,3 +94,21 @@ class Payment(Base):
     )
     status: Mapped[str] = mapped_column(String(16))
     refunded_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+
+
+class Receipt(Base):
+    __tablename__ = "receipts"
+    __table_args__ = (UniqueConstraint("receipt_number", name="uq_receipts_number"),)
+
+    # One durable receipt per payment (payments are keyed by booking_id).
+    booking_id: Mapped[int] = mapped_column(ForeignKey("payments.booking_id"), primary_key=True)
+    receipt_number: Mapped[str] = mapped_column(String(40))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    room_name: Mapped[str] = mapped_column(String(120))
+    check_in: Mapped[date]
+    check_out: Mapped[date]
+    guests: Mapped[int]
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3), server_default=text("'KZT'"))
+    pdf_data: Mapped[bytes] = mapped_column(LargeBinary)
+    email_sent: Mapped[bool | None]

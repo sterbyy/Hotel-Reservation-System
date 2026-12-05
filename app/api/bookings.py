@@ -116,6 +116,44 @@ def pay_booking(
     return service.pay(session, booking_id, token, payment.outcome)
 
 
+@router.get(
+    "/{booking_id}/receipt",
+    responses={
+        200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+        404: ACCESS_ERROR,
+    },
+)
+def download_receipt(
+    booking_id: BookingId,
+    token: BookingToken,
+    session: SessionDependency,
+    service: BookingServiceDependency,
+) -> Response:
+    receipt = service.receipt_pdf(session, booking_id, token)
+    return Response(
+        content=receipt.pdf_data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{receipt.receipt_number}.pdf"'},
+    )
+
+
+@router.post(
+    "/{booking_id}/receipt/resend",
+    response_model=BookingStateResponse,
+    responses={
+        404: ACCESS_ERROR,
+        409: {"model": ErrorResponse, "description": "Successful payment receipt is unavailable"},
+    },
+)
+def resend_receipt(
+    booking_id: BookingId,
+    token: BookingToken,
+    session: SessionDependency,
+    service: BookingServiceDependency,
+) -> BookingStateResponse:
+    return service.resend_receipt(session, booking_id, token)
+
+
 @router.post(
     "/{booking_id}/cancel",
     response_model=BookingStateResponse,

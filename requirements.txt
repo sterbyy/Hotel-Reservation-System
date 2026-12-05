@@ -5,3 +5,5 @@ SQLAlchemy>=2.0,<2.1
 psycopg[binary]>=3.2,<4
 alembic>=1.16,<2
 uvicorn>=0.34,<1
+email-validator>=2.2,<3
+reportlab>=4.2,<5

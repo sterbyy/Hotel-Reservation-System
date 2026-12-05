@@ -15,14 +15,34 @@ from sqlalchemy.orm import Session
 
 from app.booking_events import AuditSubscriber, BookingEventType
 from app.main import create_app
-from app.models import Booking, Payment, Room
+from app.models import Booking, Payment, Receipt, Room
 from app.payments import DemoPaymentSimulator
 
 CHECK_IN = date(2030, 6, 10)
 STAY = {"check_in": CHECK_IN.isoformat(), "check_out": "2030-06-13", "guests": 2}
+EMAIL = "guest@example.com"
+
+
+def booking_payload(room_id, stay=STAY):
+    return {"room_id": room_id, **stay, "email": EMAIL}
+
+
 HEADER = "X-Booking-Access-Token"
 AUDIT = "uvicorn.error.booking.audit"
 NOTIFICATION = "uvicorn.error.booking.notification"
+
+
+class RecordingSender:
+    def __init__(self, result=True, verify=None):
+        self.result = result
+        self.verify = verify
+        self.messages = []
+
+    def send(self, content):
+        if self.verify is not None:
+            self.verify(content)
+        self.messages.append(content)
+        return self.result
 
 
 @pytest.fixture
@@ -38,7 +58,7 @@ def clock(client, monkeypatch):
 
 @pytest.fixture
 def booking(client, room_id, clock):
-    response = client.post("/api/bookings", json={"room_id": room_id, **STAY})
+    response = client.post("/api/bookings", json=booking_payload(room_id))
     assert response.status_code == 201
     data = response.json()
     return f"/api/bookings/{data['id']}", {HEADER: data["access_token"]}, data
@@ -46,15 +66,19 @@ def booking(client, room_id, clock):
 
 def test_migrations_create_lifecycle_schema(database):
     with database.connect() as connection:
-        assert MigrationContext.configure(connection).get_current_revision() == "0002_booking_lifecycle"
+        assert MigrationContext.configure(connection).get_current_revision() == "0003_booking_email_receipts"
         schema = inspect(connection)
-        assert {"rooms", "bookings", "payments", "alembic_version"} <= set(schema.get_table_names())
+        assert {"rooms", "bookings", "payments", "receipts", "alembic_version"} <= set(schema.get_table_names())
         assert schema.get_pk_constraint("payments")["constrained_columns"] == ["booking_id"]
         assert schema.get_foreign_keys("payments")[0]["referred_table"] == "bookings"
+        assert schema.get_pk_constraint("receipts")["constrained_columns"] == ["booking_id"]
+        assert schema.get_foreign_keys("receipts")[0]["referred_table"] == "payments"
+        email_column = next(column for column in schema.get_columns("bookings") if column["name"] == "email")
+        assert email_column["nullable"] is True
 
 
 def test_booking_token_is_returned_once_and_only_digest_is_stored(client, database, room_id):
-    first = client.post("/api/bookings", json={"room_id": room_id, **STAY})
+    first = client.post("/api/bookings", json=booking_payload(room_id))
     assert first.status_code == 201
     assert first.headers["cache-control"] == "no-store"
     created = first.json()
@@ -67,7 +91,7 @@ def test_booking_token_is_returned_once_and_only_digest_is_stored(client, databa
         assert row.access_token_hash != token.encode("ascii")
 
     adjacent = {"check_in": STAY["check_out"], "check_out": "2030-06-14", "guests": 2}
-    second = client.post("/api/bookings", json={"room_id": room_id, **adjacent})
+    second = client.post("/api/bookings", json=booking_payload(room_id, adjacent))
     assert second.status_code == 201
     assert second.json()["access_token"] != token
     cross_access = client.get(
@@ -78,7 +102,101 @@ def test_booking_token_is_returned_once_and_only_digest_is_stored(client, databa
     response = client.get(f"/api/bookings/{created['id']}", headers={HEADER: token})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == created | {"payment": None}
+    assert response.json() == created | {
+        "payment": None,
+        "receipt_number": None,
+        "receipt_email_sent": None,
+    }
+
+
+def test_booking_email_is_saved_before_confirmation_is_sent(client, database, room_id):
+    sender = RecordingSender(verify=lambda content: _assert_booking_committed(database, content))
+    client.app.state.booking_service.email_service.sender = sender
+    response = client.post("/api/bookings", json=booking_payload(room_id))
+    assert response.status_code == 201
+    assert response.json()["email"] == EMAIL
+    assert response.json()["confirmation_email_sent"] is True
+    assert len(sender.messages) == 1
+    assert "успешно зарегистрировано" in sender.messages[0].text
+    assert "<table" in sender.messages[0].html
+
+
+def _assert_booking_committed(database, content):
+    with Session(database) as session:
+        booking = session.get(Booking, content.booking_id)
+        assert booking is not None
+        assert booking.email == EMAIL
+
+
+def test_confirmation_email_failure_keeps_booking(client, database, room_id):
+    sender = RecordingSender(result=False)
+    client.app.state.booking_service.email_service.sender = sender
+    response = client.post("/api/bookings", json=booking_payload(room_id))
+    assert response.status_code == 201
+    assert response.json()["confirmation_email_sent"] is False
+    with Session(database) as session:
+        booking = session.get(Booking, response.json()["id"])
+        assert booking.email == EMAIL
+        assert booking.status == "PENDING"
+
+
+def test_successful_payment_creates_one_receipt_and_resend_does_not_repay(
+    client, database, room_id
+):
+    sender = RecordingSender(result=False)
+    client.app.state.booking_service.email_service.sender = sender
+    created = client.post("/api/bookings", json=booking_payload(room_id)).json()
+    url = f"/api/bookings/{created['id']}"
+    headers = {HEADER: created["access_token"]}
+    with patch.object(
+        DemoPaymentSimulator, "settle", autospec=True, side_effect=DemoPaymentSimulator.settle
+    ) as charge:
+        paid = client.post(url + "/payment", headers=headers, json={"outcome": "SUCCEEDED"})
+        assert paid.status_code == 200
+        body = paid.json()
+        assert body["payment"]["status"] == "SUCCEEDED"
+        assert body["receipt_email_sent"] is False
+        assert body["receipt_number"].startswith("MB-")
+        assert sender.messages[-1].attachment.startswith(b"%PDF-")
+        assert "Не является фискальным документом" in sender.messages[-1].text
+
+        downloaded = client.get(url + "/receipt", headers=headers)
+        assert downloaded.status_code == 200
+        assert downloaded.headers["content-type"] == "application/pdf"
+        assert downloaded.content.startswith(b"%PDF-")
+        assert client.get(url + "/receipt", headers={HEADER: "A" * 43}).status_code == 404
+
+        replay = client.post(url + "/payment", headers=headers, json={"outcome": "SUCCEEDED"})
+        assert replay.json() == body
+        assert len([message for message in sender.messages if message.kind == "receipt"]) == 1
+        sender.result = True
+        resent = client.post(url + "/receipt/resend", headers=headers)
+        assert resent.status_code == 200
+        assert resent.json()["receipt_email_sent"] is True
+        assert resent.json()["receipt_number"] == body["receipt_number"]
+        assert charge.call_count == 1
+
+    with Session(database) as session:
+        receipt = session.get(Receipt, created["id"])
+        assert receipt.receipt_number == body["receipt_number"]
+        assert receipt.room_name == "Standard Twin"
+        assert receipt.amount == Decimal("75001.50")
+        assert receipt.email_sent is True
+        assert session.scalar(select(func.count()).select_from(Receipt)) == 1
+
+
+def test_failed_demo_payment_does_not_create_receipt(client, database, room_id):
+    created = client.post("/api/bookings", json=booking_payload(room_id)).json()
+    response = client.post(
+        f"/api/bookings/{created['id']}/payment",
+        headers={HEADER: created["access_token"]},
+        json={"outcome": "FAILED"},
+    )
+    assert response.status_code == 200
+    assert response.json()["payment"]["status"] == "FAILED"
+    assert response.json()["receipt_number"] is None
+    with Session(database) as session:
+        assert session.get(Receipt, created["id"]) is None
 
 
 @pytest.mark.parametrize(
@@ -256,7 +374,7 @@ def test_cancellation_policy_boundaries(client, booking, clock, paid, days, expe
     rejected = client.post(url + "/payment", headers=headers, json={"outcome": "SUCCEEDED"})
     assert rejected.status_code == 409
     assert rejected.json() == {"detail": "Cancelled booking cannot be paid"}
-    assert client.post("/api/bookings", json={"room_id": data["room_id"], **STAY}).status_code == 201
+    assert client.post("/api/bookings", json=booking_payload(data["room_id"])).status_code == 201
 
 
 def test_both_observers_see_committed_state_without_credentials(client, database, room_id, clock, caplog):
@@ -272,7 +390,7 @@ def test_both_observers_see_committed_state_without_credentials(client, database
 
     caplog.set_level(logging.INFO)
     with patch.object(AuditSubscriber, "notify", autospec=True, side_effect=audit_after_commit) as audit:
-        created = client.post("/api/bookings", json={"room_id": room_id, **STAY}).json()
+        created = client.post("/api/bookings", json=booking_payload(room_id)).json()
         url = f"/api/bookings/{created['id']}"
         token = created["access_token"]
         headers = {HEADER: token}
@@ -299,7 +417,7 @@ def test_both_observers_see_committed_state_without_credentials(client, database
 @pytest.mark.parametrize("operation", ["create", "payment", "cancel"])
 def test_rollback_publishes_no_observer_events(client, database, room_id, clock, caplog, operation):
     caplog.set_level(logging.INFO)
-    body = {"room_id": room_id, **STAY}
+    body = booking_payload(room_id)
     if operation != "create":
         created = client.post("/api/bookings", json=body).json()
         url = f"/api/bookings/{created['id']}"
@@ -402,7 +520,7 @@ def test_concurrent_creation_and_cancellation_use_same_room_lock(client, databas
     url, headers, data = booking
     room_id = data["room_id"]
     requests = {
-        "create": ("/api/bookings", {"json": {"room_id": room_id, **STAY}}),
+        "create": ("/api/bookings", {"json": booking_payload(room_id)}),
         "cancel": (url + "/cancel", {"headers": headers}),
     }
     order = [first, "cancel" if first == "create" else "create"]
