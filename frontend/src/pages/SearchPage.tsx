@@ -31,7 +31,7 @@ export function SearchPage() {
       </p>
 
       <div className="hero">
-        <img src="/images/hero.svg" alt="Корпус отеля «Морской бриз» на берегу" />
+        <img src="/images/hero.jpg" alt="Вид с балкона на город и море" />
       </div>
 
       <SearchForm

@@ -19,10 +19,14 @@
 | `GET /api/bookings/{booking_id}` | `200`, состояние брони и платежа | `404`, `422` |
 | `POST /api/bookings/{booking_id}/payment` | `200`, состояние брони и платежа | `404`, `409`, `422` |
 | `POST /api/bookings/{booking_id}/cancel` | `200`, состояние брони и платежа | `404`, `409`, `422` |
+| `GET /api/bookings/{booking_id}/receipt` | `200`, скачивание PDF | `404`, `422` |
+| `POST /api/bookings/{booking_id}/receipt/resend` | `200`, состояние с результатом отправки | `404`, `409`, `422` |
+| `GET /api/hotel/reviews` | `200`, список отзывов об отеле | — |
+| `POST /api/bookings/{booking_id}/review` | `201`, опубликованный отзыв | `404`, `409`, `422` |
 
 ### Проверка подключения
 
-`GET /health` выполняет `SELECT 1` и возвращает `{"status":"ok"}` при доступной БД. `200` подтверждает подключение, а наличие таблиц проверяется отдельно миграциями и запросами к API. При недоступной БД возвращается `503 {"detail":"Database unavailable"}`.
+`GET /health` проверяет подключение и наличие таблиц и столбцов, которые использует API. Ответ `200 {"status":"ok"}` означает, что запрос к ожидаемой схеме прошёл. Недоступная БД даёт `503 {"detail":"Database unavailable"}`. При отсутствующей таблице или столбце health и затронутые методы API возвращают `503 {"detail":"Database schema is incompatible"}`.
 
 ### Поиск номеров
 
@@ -83,10 +87,10 @@ curl.exe -i 'http://127.0.0.1:8000/api/rooms/1'
 
 ### Создание брони
 
-Отправляйте `Content-Type: application/json`. Все четыре поля тела обязательны. `room_id` и `guests` имеют тип `integer`, `check_in` и `check_out` — тип `string` с форматом `date`.
+Отправляйте `Content-Type: application/json`. Обязательны `room_id` и `guests` типа `integer`, `check_in` и `check_out` в формате `date`, а также `email` в формате email.
 
 ```powershell
-'{"room_id":1,"check_in":"2030-06-10","check_out":"2030-06-13","guests":2}' |
+'{"room_id":1,"check_in":"2030-06-10","check_out":"2030-06-13","guests":2,"email":"guest@example.com"}' |
   curl.exe -i -X POST 'http://127.0.0.1:8000/api/bookings' -H 'Content-Type: application/json' --data-binary '@-'
 ```
 
@@ -101,6 +105,8 @@ curl.exe -i 'http://127.0.0.1:8000/api/rooms/1'
   "check_out": "2030-06-13",
   "guests": 2,
   "total_price": "75001.50",
+  "email": "guest@example.com",
+  "confirmation_email_sent": false,
   "access_token": "<токен из ответа создания>"
 }
 ```
@@ -113,7 +119,7 @@ curl.exe -i 'http://127.0.0.1:8000/api/rooms/1'
 
 ### Доступ к брони
 
-Сохраните `access_token` из ответа создания. Токен выдаётся только в этом ответе. Для чтения состояния, оплаты и отмены передавайте его в заголовке `X-Booking-Access-Token`. В Swagger выберите **Authorize** и укажите значение для `BookingAccessToken`. Для сетевого окружения передавайте токен только через HTTPS и исключайте его из URL, логов и аналитики. Успешные ответы бронирования содержат `Cache-Control: no-store`.
+Сохраните `access_token` из ответа создания. Токен выдаётся только один раз. Передавайте его в заголовке `X-Booking-Access-Token` при чтении состояния, оплате, отмене, запросе квитанции и публикации отзыва. В Swagger выберите **Authorize** для `BookingAccessToken`. Для сетевого окружения используйте HTTPS и исключайте токен из URL, логов и аналитики.
 
 Обязательный `booking_id` в пути — целое число от `1` до `2147483647`. При отсутствующем или неверном токене, неизвестном ID или обращении к записи, созданной до введения токенов, API возвращает один ответ `404 {"detail":"Booking not found"}`. Восстановление токена не предусмотрено.
 
@@ -125,7 +131,7 @@ $accessHeader = "X-Booking-Access-Token: $token"
 curl.exe -i $bookingUrl -H $accessHeader
 ```
 
-Три защищённых метода используют один ответ `BookingStateResponse`. Он содержит `id`, `room_id`, `guests` как целые числа, `check_in` и `check_out` как даты, `total_price` как десятичную строку, `status` как `PENDING`, `CONFIRMED` или `CANCELLED` и обязательное поле `payment`. До первой попытки `payment` равно `null`. После попытки это объект со статусом `FAILED`, `SUCCEEDED` или `REFUNDED` и полем `refunded_amount`. Оно содержит десятичную строку при возврате и `null` в остальных случаях. Поля `access_token` и хеша в ответе нет.
+Просмотр, оплата, отмена и повторная отправка квитанции используют `BookingStateResponse`. Он содержит основные поля брони, `email`, `confirmation_email_sent`, а также `payment`, `receipt_number`, `receipt_email_sent` и `review_submitted`. До первой попытки `payment` равно `null`. После попытки это объект со статусом `FAILED`, `SUCCEEDED` или `REFUNDED` и полем `refunded_amount`, которое содержит десятичную строку при возврате и `null` в остальных случаях. Прежние брони могут иметь `email: null`. Значение `false` в поле отправки означает, что письмо не отправлено, при этом бронь или квитанция могут быть сохранены.
 
 ### Demo-оплата
 
@@ -145,11 +151,30 @@ curl.exe -i $bookingUrl -H $accessHeader
   "check_out": "2030-06-13",
   "guests": 2,
   "total_price": "75001.50",
-  "payment": {"status": "SUCCEEDED", "refunded_amount": null}
+  "email": "guest@example.com",
+  "confirmation_email_sent": false,
+  "payment": {"status": "SUCCEEDED", "refunded_amount": null},
+  "receipt_number": "MB-0123456789ABCDEF",
+  "receipt_email_sent": false,
+  "review_submitted": false
 }
 ```
 
 Повтор того же результата после отказа или подтверждения возвращает сохранённое состояние без нового вызова шлюза. Запрос `FAILED` после подтверждения и оплата после отмены дают `409`. Демо-шлюз не принимает банковские реквизиты и не обращается во внешнюю сеть.
+
+### PDF-квитанция
+
+Скачивание возвращает `application/pdf` и требует успешного платежа и сохранённой квитанции. Повторная отправка письма использует сохранённый PDF.
+
+```powershell
+curl.exe --fail "$bookingUrl/receipt" -H $accessHeader -o demo-receipt.pdf
+```
+
+### Отзывы об отеле
+
+`GET /api/hotel/reviews` возвращает до 30 последних отзывов об отеле «Морской бриз» от новых к старым. Публичные поля — `id`, `rating`, `comment`, `created_at` в ISO 8601.
+
+`POST /api/bookings/{booking_id}/review` принимает JSON вида `{"rating":5,"comment":"Удобный номер."}`. Оценка — целое число от 1 до 5, комментарий — от 3 до 1000 символов после обрезки пробелов. Нужен токен подтверждённой брони с успешной демооплатой. Повторная публикация или неподходящий статус дают `409`. После публикации `review_submitted` в защищённом состоянии брони становится `true`.
 
 ### Отмена и возврат
 

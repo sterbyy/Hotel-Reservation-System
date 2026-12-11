@@ -12,6 +12,8 @@ export interface SavedBooking {
   token: string;
   roomId: number;
   roomName: string;
+  /** Optional for bookings saved before room categories were stored locally. */
+  roomCategory?: string;
   checkIn: string;
   checkOut: string;
   guests: number;

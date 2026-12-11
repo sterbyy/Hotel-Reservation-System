@@ -26,7 +26,7 @@
 
 3. В `.env` укажите свой `DATABASE_URL` с драйвером `postgresql+psycopg`. Специальные символы в пароле URL-кодируйте. Задайте `CORS_ORIGINS` через запятую, если React запускается на другом origin. Пример разрешает `http://localhost:5173`. Переменные процесса имеют приоритет над `.env`.
 
-4. Примените миграции к отдельной локальной базе прототипа. Если на ней уже применена `0001_prototype`, команда установит следующую ревизию с сохранением данных.
+4. Примените миграции к отдельной локальной базе прототипа. Повторяйте `upgrade head` после получения изменений, которые добавляют ревизии. Обновление с `0002_booking_lifecycle` добавляет email, квитанции и отзывы с сохранением существующих броней.
 
    ```powershell
    .\.venv\Scripts\alembic.exe upgrade head
@@ -135,7 +135,7 @@ GET /api/rooms/1
 POST /api/bookings
 Content-Type: application/json
 
-{"room_id":1,"check_in":"2030-06-10","check_out":"2030-06-13","guests":2}
+{"room_id":1,"check_in":"2030-06-10","check_out":"2030-06-13","guests":2,"email":"guest@example.com"}
 ```
 
 `201 Created`
@@ -149,6 +149,8 @@ Content-Type: application/json
   "check_out": "2030-06-13",
   "guests": 2,
   "total_price": "75001.50",
+  "email": "guest@example.com",
+  "confirmation_email_sent": false,
   "access_token": "<токен из ответа создания>"
 }
 ```
@@ -175,13 +177,14 @@ $rooms = Invoke-RestMethod "$base/api/rooms/search?check_in=$checkIn&check_out=$
 $room = $rooms | Where-Object { $_.name -eq 'Standard Twin (Demo)' } | Select-Object -First 1
 if (-not $room) { throw 'Standard Twin (Demo) недоступен на выбранные даты' }
 
-$body = @{room_id = $room.id; check_in = $checkIn; check_out = $checkOut; guests = 2}
+$body = @{room_id = $room.id; check_in = $checkIn; check_out = $checkOut; guests = 2; email = 'guest@example.com'}
 $booking = Invoke-RestMethod "$base/api/bookings" -Method Post -ContentType 'application/json' -Body ($body | ConvertTo-Json)
 $bookingUrl = "$base/api/bookings/$($booking.id)"
 $bookingHeaders = @{'X-Booking-Access-Token' = $booking.access_token}
 
 Invoke-RestMethod $bookingUrl -Headers $bookingHeaders
 Invoke-RestMethod "$bookingUrl/payment" -Method Post -Headers $bookingHeaders -ContentType 'application/json' -Body '{"outcome":"SUCCEEDED"}'
+Invoke-WebRequest "$bookingUrl/receipt" -Headers $bookingHeaders -OutFile 'demo-receipt.pdf'
 Invoke-RestMethod "$bookingUrl/cancel" -Method Post -Headers $bookingHeaders
 ```
 
@@ -189,7 +192,9 @@ Invoke-RestMethod "$bookingUrl/cancel" -Method Post -Headers $bookingHeaders
 
 ## Интеграция с командной схемой
 
-В доступных ветках ещё нет общей схемы БД и frontend-контракта. Миграции `0001_prototype` и `0002_booking_lifecycle`, а также валюта KZT требуют проверки владельцем БД. Новая миграция сохраняет старые брони. Для них нет токенов, поэтому управлять ими через новые endpoints нельзя. На общей БД применяйте согласованные миграции команды. [Что проверить перед переносом](docs/DB_CONTRACT.md#решения-команды-перед-подключением)
+Миграции до `0004_hotel_reviews` включительно и валюта KZT требуют проверки владельцем БД перед переносом в общую схему. Новым броням нужен email, старые записи сохраняются. Брони из `0001_prototype` без токена остаются недоступны для управления. [Что проверить перед переносом](docs/DB_CONTRACT.md#решения-команды-перед-подключением)
+
+В React квитанция доступна по кнопке **Скачать PDF** в разделе **Мои брони** после успешной демооплаты. Там же можно оставить один отзыв об отеле по подтверждённой брони. Публичный список находится в разделе **Отзывы**. Email используется для подтверждения и отправки квитанции при настроенном SMTP. [Настройки почты и PDF](docs/EMAIL_RECEIPT_FLOW.md)
 
 Репозитории формируют параметризованные SQL-запросы. Пул создаётся при запуске экземпляра приложения, сессия выделяется на запрос. Создание, оплата и отмена сначала блокируют строку номера. Оплата и отмена затем блокируют строку брони и сохраняют состояние брони и платежа одной транзакцией. События демо-уведомления и аудита публикуются после commit.
 
