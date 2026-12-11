@@ -3,6 +3,8 @@ import type {
   BookingCreated,
   BookingState,
   DemoPaymentOutcome,
+  HotelReview,
+  ReviewCreate,
   RoomDetails,
   RoomSummary,
   Stay,
@@ -59,6 +61,9 @@ async function readError(response: Response): Promise<ApiError> {
     detail = undefined;
   }
   if (typeof detail === "string" && detail) {
+    if (response.status === 503 && detail === "Database schema is incompatible") {
+      return new ApiError(503, "База данных не готова. Примените миграции (alembic upgrade head) и повторите попытку.");
+    }
     return new ApiError(response.status, detail);
   }
   if (Array.isArray(detail)) {
@@ -82,7 +87,7 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function requestResponse(path: string, options: RequestOptions = {}): Promise<Response> {
   const { method = "GET", body, token, signal } = options;
   const headers: Record<string, string> = {};
   if (body !== undefined) {
@@ -110,7 +115,11 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (!response.ok) {
     throw await readError(response);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function request<T>(path: string, options?: RequestOptions): Promise<T> {
+  return (await (await requestResponse(path, options)).json()) as T;
 }
 
 function stayQuery(stay: Stay): string {
@@ -145,4 +154,16 @@ export const api = {
 
   cancelBooking: (bookingId: number, token: string) =>
     request<BookingState>(`/api/bookings/${bookingId}/cancel`, { method: "POST", token }),
+
+  downloadReceipt: async (bookingId: number, token: string) =>
+    (await requestResponse(`/api/bookings/${bookingId}/receipt`, { token })).blob(),
+
+  resendReceipt: (bookingId: number, token: string) =>
+    request<BookingState>(`/api/bookings/${bookingId}/receipt/resend`, { method: "POST", token }),
+
+  hotelReviews: (signal?: AbortSignal) =>
+    request<HotelReview[]>("/api/hotel/reviews", { signal }),
+
+  createReview: (bookingId: number, token: string, review: ReviewCreate) =>
+    request<HotelReview>(`/api/bookings/${bookingId}/review`, { method: "POST", token, body: review }),
 };

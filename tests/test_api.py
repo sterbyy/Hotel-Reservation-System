@@ -3,12 +3,31 @@ from decimal import Decimal
 from time import monotonic, sleep
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from app.main import create_app
 from app.models import Booking, Room
 
 STAY = {"check_in": "2030-06-10", "check_out": "2030-06-13", "guests": 2}
+EMAIL = "guest@example.com"
+
+
+def booking_payload(room_id, stay=STAY):
+    return {"room_id": room_id, **stay, "email": EMAIL}
+
+
+def test_incompatible_schema_returns_503(postgres):
+    _, settings = postgres
+    url = make_url(str(settings.database_url)).update_query_dict({"options": "-csearch_path=pg_catalog"})
+    app_settings = settings.model_copy(update={"database_url": url.render_as_string(hide_password=False)})
+    with TestClient(create_app(app_settings)) as client:
+        for path in ("/health", "/api/hotel/reviews"):
+            response = client.get(path)
+            assert response.status_code == 503
+            assert response.json() == {"detail": "Database schema is incompatible"}
 
 
 def test_health_and_openapi(client):
@@ -19,6 +38,11 @@ def test_health_and_openapi(client):
     assert {parameter["name"] for parameter in search["parameters"]} == set(STAY)
     booking = spec["paths"]["/api/bookings"]["post"]
     assert set(booking["responses"]) == {"201", "400", "404", "409", "422"}
+    create_schema = spec["components"]["schemas"]["BookingCreate"]
+    assert "email" in create_schema["required"]
+    assert create_schema["properties"]["email"]["format"] == "email"
+    receipt = spec["paths"]["/api/bookings/{booking_id}/receipt"]["get"]
+    assert set(receipt["responses"]["200"]["content"]) == {"application/pdf"}
     assert spec["components"]["schemas"]["BookingStatus"]["enum"] == [
         "PENDING", "CONFIRMED", "CANCELLED"
     ]
@@ -39,14 +63,14 @@ def test_health_and_openapi(client):
 def test_invalid_stay(client, changes):
     stay = STAY | changes
     search = client.get("/api/rooms/search", params=stay)
-    booking = client.post("/api/bookings", json={"room_id": 1, **stay})
+    booking = client.post("/api/bookings", json=booking_payload(1, stay))
     for response in (search, booking):
         assert response.status_code == 422
         assert set(response.json()["detail"][0]) == {"loc", "msg", "type"}
 
 
 def test_booking_rejects_extra_fields_and_string_guest_count(client):
-    body = {"room_id": 1, **STAY}
+    body = booking_payload(1)
     assert client.post("/api/bookings", json=body | {"guests": "2"}).status_code == 422
     response = client.post("/api/bookings", json=body | {"irrelevant": "ignored-value"})
     assert response.status_code == 422
@@ -71,7 +95,7 @@ def test_search_and_capacity(client, room_id):
 
 
 def test_search_excludes_booked_room_and_allows_adjacent_stays(client, room_id):
-    assert client.post("/api/bookings", json={"room_id": room_id, **STAY}).status_code == 201
+    assert client.post("/api/bookings", json=booking_payload(room_id)).status_code == 201
     cases = [
         ("2030-06-08", "2030-06-10", True),
         ("2030-06-13", "2030-06-15", True),
@@ -107,14 +131,27 @@ def test_room_details(client, room_id):
 
 
 def test_booking_checks_room_and_capacity(client, room_id):
-    missing = client.post("/api/bookings", json={"room_id": room_id + 1, **STAY})
+    missing = client.post("/api/bookings", json=booking_payload(room_id + 1))
     assert missing.status_code == 404
-    too_many = client.post("/api/bookings", json={"room_id": room_id, **STAY, "guests": 3})
+    too_many = client.post("/api/bookings", json=booking_payload(room_id, STAY | {"guests": 3}))
     assert too_many.status_code == 400
 
 
+@pytest.mark.parametrize("email", [None, "not-an-email", "missing-at.example.com", "x@x"])
+def test_booking_requires_valid_email(client, database, room_id, email):
+    payload = booking_payload(room_id)
+    if email is None:
+        payload.pop("email")
+    else:
+        payload["email"] = email
+    response = client.post("/api/bookings", json=payload)
+    assert response.status_code == 422
+    with Session(database) as session:
+        assert session.scalar(select(func.count()).select_from(Booking)) == 0
+
+
 def test_booking_saves_price_snapshot(client, database, room_id):
-    response = client.post("/api/bookings", json={"room_id": room_id, **STAY})
+    response = client.post("/api/bookings", json=booking_payload(room_id))
     assert response.status_code == 201
     created = response.json()
     booking_id = created["id"]
@@ -123,6 +160,8 @@ def test_booking_saves_price_snapshot(client, database, room_id):
         "id": booking_id,
         "room_id": room_id,
         "status": "PENDING",
+        "email": EMAIL,
+        "confirmation_email_sent": False,
         "total_price": "75001.50",
         **STAY,
     }
@@ -138,7 +177,7 @@ def test_booking_saves_price_snapshot(client, database, room_id):
 
 
 def test_booking_rejects_overlap_and_allows_same_day_turnover(client, room_id):
-    body = {"room_id": room_id, **STAY}
+    body = booking_payload(room_id)
     assert client.post("/api/bookings", json=body).status_code == 201
     conflict = client.post("/api/bookings", json=body | {"check_in": "2030-06-12"})
     assert conflict.status_code == 409
@@ -156,7 +195,7 @@ def test_booking_rolls_back_after_insert(client, database, room_id):
 
     factory = client.app.state.session_factory
     event.listen(factory, "after_flush_postexec", fail_after_flush)
-    body = {"room_id": room_id, **STAY}
+    body = booking_payload(room_id)
     try:
         with pytest.raises(RuntimeError, match="Injected failure after the INSERT"):
             client.post("/api/bookings", json=body)
@@ -169,7 +208,7 @@ def test_booking_rolls_back_after_insert(client, database, room_id):
 
 
 def test_concurrent_booking_requests(client, database, room_id):
-    body = {"room_id": room_id, **STAY}
+    body = booking_payload(room_id)
     waiting_for_room = text(
         "SELECT count(*) FROM pg_stat_activity "
         "WHERE datname = current_database() AND wait_event_type = 'Lock' "
