@@ -5,13 +5,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
 from app.api import bookings, health, reviews, rooms
 from app.booking_events import AuditSubscriber, BookingEventPublisher, DemoNotificationSubscriber
 from app.config import Settings
-from app.database import make_engine
+from app.database import SCHEMA_UNAVAILABLE, is_schema_mismatch, make_engine
 from app.emailing import BookingEmailService, EmailComposer, SmtpEmailSender
 from app.payments import DemoPaymentGatewayFactory
 from app.receipts import ReceiptService
@@ -38,6 +38,12 @@ def database_unavailable(_request: Request, _error: OperationalError) -> JSONRes
     return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
 
 
+def database_programming_error(_request: Request, error: ProgrammingError) -> JSONResponse:
+    if not is_schema_mismatch(error):
+        raise error
+    return JSONResponse(status_code=503, content={"detail": SCHEMA_UNAVAILABLE})
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
 
@@ -59,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_exception_handler(RequestValidationError, validation_error)
     app.add_exception_handler(OperationalError, database_unavailable)
+    app.add_exception_handler(ProgrammingError, database_programming_error)
     app.add_exception_handler(BookingNotFound, bookings.booking_not_found)
     app.add_exception_handler(BookingConflict, bookings.booking_conflict)
     origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
