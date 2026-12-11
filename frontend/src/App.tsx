@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { BookingsPage } from "./pages/BookingsPage";
 import { Empty } from "./components/States";
 import { ResultsPage } from "./pages/ResultsPage";
+import { ReviewsPage } from "./pages/ReviewsPage";
 import { RoomPage } from "./pages/RoomPage";
 import { SearchPage } from "./pages/SearchPage";
 import { Link } from "react-router-dom";
@@ -28,6 +29,7 @@ export function App() {
             Поиск
           </NavLink>
           <NavLink to="/rooms">Номера</NavLink>
+          <NavLink to="/reviews">Отзывы</NavLink>
           <NavLink to="/bookings">Мои брони</NavLink>
         </nav>
       </header>
@@ -38,6 +40,7 @@ export function App() {
           <Route path="/rooms" element={<ResultsPage />} />
           <Route path="/rooms/:roomId" element={<RoomPage />} />
           <Route path="/bookings" element={<BookingsPage />} />
+          <Route path="/reviews" element={<ReviewsPage />} />
           <Route path="/index.html" element={<Navigate to="/" replace />} />
           <Route
             path="*"

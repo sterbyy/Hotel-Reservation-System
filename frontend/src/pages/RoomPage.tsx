@@ -26,6 +26,7 @@ export function RoomPage() {
   const id = Number(roomId);
 
   const [draft, setDraft] = useState(() => stayFromParams(params));
+  const [email, setEmail] = useState("");
   const [touched, setTouched] = useState(false);
   const [booking, setBooking] = useState<BookingCreated | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -63,7 +64,7 @@ export function RoomPage() {
 
   async function submit() {
     setTouched(true);
-    if (hasErrors(stayErrors) || capacityError || !room.data) {
+    if (blocked || submitting || !room.data) {
       return;
     }
     setSubmitting(true);
@@ -74,6 +75,7 @@ export function RoomPage() {
         check_in: draft.check_in,
         check_out: draft.check_out,
         guests,
+        email: email.trim(),
       });
       setBooking(created);
       saveBooking({
@@ -160,7 +162,7 @@ export function RoomPage() {
           )}
         </div>
 
-        <aside className="bk">
+        <form className="bk" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           <div className="price">
             {formatMoney(current.nightly_rate)} <small>/ ночь</small>
           </div>
@@ -225,6 +227,19 @@ export function RoomPage() {
             {capacityError ? <span className="field-error">{capacityError}</span> : null}
           </label>
 
+          <label className="f">
+            Электронная почта
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={320}
+              value={email}
+              disabled={booking !== null}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+
           <div className="sum total">
             <span>
               {nights > 0
@@ -257,6 +272,8 @@ export function RoomPage() {
           {booking ? (
             <div className="ok" role="status">
               <b>Бронь №{booking.id} создана</b>
+              {booking.confirmation_email_sent === true ? <span>Подтверждение отправлено на почту.</span> : null}
+              {booking.confirmation_email_sent === false ? <span>Письмо не отправлено. Бронь сохранена.</span> : null}
               <span>
                 {nightsLabel(nightsBetween(booking.check_in, booking.check_out))} ·{" "}
                 {guestsLabel(booking.guests)} · {formatMoney(booking.total_price)}
@@ -271,7 +288,7 @@ export function RoomPage() {
               </Link>
             </div>
           ) : (
-            <button className="btn" type="button" onClick={submit} disabled={blocked || submitting}>
+            <button className="btn" type="submit" disabled={blocked || submitting}>
               {submitting ? "Создаём бронь…" : "Забронировать"}
             </button>
           )}
@@ -279,7 +296,7 @@ export function RoomPage() {
           <div className="note">
             Оплата демонстрационная: банковские реквизиты не запрашиваются и деньги не списываются.
           </div>
-        </aside>
+        </form>
       </div>
     </>
   );

@@ -15,7 +15,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from app.config import Settings
 from app.database import make_engine
 from app.main import create_app
-from app.models import Booking, Payment, Room
+from app.models import Booking, HotelReview, Payment, Receipt, Room
 
 
 @pytest.fixture(scope="session")
@@ -31,7 +31,16 @@ def postgres():
     schema = f"hotel_test_{uuid4().hex}"
     admin_engine = make_engine(test_url)
     schema_url = url.update_query_dict({"options": f"-csearch_path={schema}"})
-    settings = Settings(database_url=schema_url.render_as_string(hide_password=False))
+    settings = Settings(_env_file=None, database_url=schema_url.render_as_string(hide_password=False)).model_copy(
+        update={
+            "smtp_host": None,
+            "smtp_port": 587,
+            "smtp_user": None,
+            "smtp_password": None,
+            "smtp_from_email": None,
+            "smtp_use_tls": True,
+        }
+    )
     engine = make_engine(str(settings.database_url))
 
     try:
@@ -55,6 +64,8 @@ def postgres():
 def database(postgres):
     engine, _ = postgres
     with engine.begin() as connection:
+        connection.execute(delete(HotelReview))
+        connection.execute(delete(Receipt))
         connection.execute(delete(Payment))
         connection.execute(delete(Booking))
         connection.execute(delete(Room))

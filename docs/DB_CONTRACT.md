@@ -68,6 +68,8 @@ AND existing.check_out > requested.check_in
 
 - [0001_prototype](../migrations/versions/0001_prototype.py) создаёт `rooms`, затем `bookings`, ограничения и индекс. Её `downgrade` удаляет обе таблицы вместе с данными.
 - [0002_booking_lifecycle](../migrations/versions/0002_booking_lifecycle.py) добавляет nullable-хеш, расширяет допустимые статусы и создаёт `payments`. Существующие брони, статусы и цены сохраняются. Откат ревизии блокируется при наличии новых хешей, расширенных статусов или платежей.
+- [0003_booking_email_receipts](../migrations/versions/0003_booking_email_receipts.py) из `DataBase` добавляет nullable-столбцы `bookings.email` и `confirmation_email_sent`. Таблица `receipts` хранит номер квитанции, время выдачи, снимок проживания, сумму, валюту, PDF и статус отправки. Её PK одновременно ссылается на `payments.booking_id`.
+- [0004_hotel_reviews](../migrations/versions/0004_hotel_reviews.py) создаёт `hotel_reviews`. У отзыва собственный PK и уникальный FK `booking_id`, оценка 1–5, комментарий 3–1000 символов и UTC-совместимое время `TIMESTAMPTZ`. Бронирование и токен не раскрываются в публичном ответе. Таблица относится к единственному отелю каталога.
 
 Alembic хранит ревизию в `alembic_version`. Миграции не добавляют пробные данные. Перед переносом `0002` владелец БД должен проверить время и влияние блокировок DDL при расширении ограничения на таблице `bookings`.
 

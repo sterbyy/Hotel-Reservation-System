@@ -13,6 +13,8 @@ from app.schemas import (
     DemoPaymentRequest,
     ErrorResponse,
     PositiveInteger,
+    ReviewCreate,
+    ReviewResponse,
     ValidationErrorResponse,
 )
 from app.services import (
@@ -116,6 +118,45 @@ def pay_booking(
     return service.pay(session, booking_id, token, payment.outcome)
 
 
+@router.get(
+    "/{booking_id}/receipt",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+        404: ACCESS_ERROR,
+    },
+)
+def download_receipt(
+    booking_id: BookingId,
+    token: BookingToken,
+    session: SessionDependency,
+    service: BookingServiceDependency,
+) -> Response:
+    receipt = service.receipt_pdf(session, booking_id, token)
+    return Response(
+        content=receipt.pdf_data,
+        media_type="application/pdf",
+        headers={**NO_STORE, "Content-Disposition": f'attachment; filename="{receipt.receipt_number}.pdf"'},
+    )
+
+
+@router.post(
+    "/{booking_id}/receipt/resend",
+    response_model=BookingStateResponse,
+    responses={
+        404: ACCESS_ERROR,
+        409: {"model": ErrorResponse, "description": "Successful payment receipt is unavailable"},
+    },
+)
+def resend_receipt(
+    booking_id: BookingId,
+    token: BookingToken,
+    session: SessionDependency,
+    service: BookingServiceDependency,
+) -> BookingStateResponse:
+    return service.resend_receipt(session, booking_id, token)
+
+
 @router.post(
     "/{booking_id}/cancel",
     response_model=BookingStateResponse,
@@ -131,3 +172,22 @@ def cancel_booking(
     service: BookingServiceDependency,
 ) -> BookingStateResponse:
     return service.cancel(session, booking_id, token)
+
+
+@router.post(
+    "/{booking_id}/review",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ReviewResponse,
+    responses={
+        404: ACCESS_ERROR,
+        409: {"model": ErrorResponse, "description": "Booking is ineligible or already reviewed"},
+    },
+)
+def review_hotel(
+    booking_id: BookingId,
+    review: ReviewCreate,
+    token: BookingToken,
+    session: SessionDependency,
+    service: BookingServiceDependency,
+) -> ReviewResponse:
+    return service.review(session, booking_id, token, review)

@@ -8,11 +8,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from app.api import bookings, health, rooms
+from app.api import bookings, health, reviews, rooms
 from app.booking_events import AuditSubscriber, BookingEventPublisher, DemoNotificationSubscriber
 from app.config import Settings
 from app.database import make_engine
+from app.emailing import BookingEmailService, EmailComposer, SmtpEmailSender
 from app.payments import DemoPaymentGatewayFactory
+from app.receipts import ReceiptService
 from app.schemas import ValidationErrorResponse, ValidationIssue
 from app.services import BookingConflict, BookingNotFound, BookingService
 
@@ -42,7 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(str(settings.database_url))
-        app.state.session_factory = sessionmaker(bind=engine)
+        app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
         try:
             yield
         finally:
@@ -52,6 +54,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.booking_service = BookingService(
         DemoPaymentGatewayFactory(),
         BookingEventPublisher((AuditSubscriber(), DemoNotificationSubscriber())),
+        email_service=BookingEmailService(EmailComposer(), SmtpEmailSender(settings)),
+        receipt_service=ReceiptService(settings),
     )
     app.add_exception_handler(RequestValidationError, validation_error)
     app.add_exception_handler(OperationalError, database_unavailable)
@@ -68,4 +72,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(rooms.router)
     app.include_router(bookings.router)
+    app.include_router(reviews.router)
     return app

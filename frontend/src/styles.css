@@ -721,3 +721,23 @@ aside.bk {
     height: 64px;
   }
 }
+.review-form,
+.review-list {
+  display: grid;
+  gap: 12px;
+}
+
+.review-form {
+  margin-top: 12px;
+}
+
+.review-form textarea {
+  font: inherit;
+  padding: 10px;
+  resize: vertical;
+}
+
+.review-comment {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
