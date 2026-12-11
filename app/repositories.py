@@ -5,7 +5,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.selectable import Exists
 
-from app.models import Booking, BookingStatus, Payment, Room
+from app.models import Booking, BookingStatus, HotelReview, Payment, Receipt, Room
 
 
 def overlapping_booking(
@@ -86,5 +86,24 @@ class BookingRepository:
     def get_payment(self, booking_id: int) -> Payment | None:
         return self.session.get(Payment, booking_id)
 
+    def get_receipt(self, booking_id: int) -> Receipt | None:
+        return self.session.get(Receipt, booking_id)
+
     def add_payment(self, payment: Payment) -> None:
         self.session.add(payment)
+
+
+class ReviewRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def recent(self) -> Sequence[HotelReview]:
+        return self.session.scalars(select(HotelReview).order_by(HotelReview.id.desc()).limit(30)).all()
+
+    def exists_for_booking(self, booking_id: int) -> bool:
+        query = select(exists().where(HotelReview.booking_id == booking_id))
+        return bool(self.session.scalar(query))
+
+    def add(self, review: HotelReview) -> None:
+        self.session.add(review)
+        self.session.flush()

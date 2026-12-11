@@ -25,6 +25,7 @@ export interface Stay {
 
 export interface BookingCreate extends Stay {
   room_id: number;
+  email: string;
 }
 
 export interface Payment {
@@ -40,12 +41,27 @@ export interface Booking {
   check_out: string;
   guests: number;
   total_price: string;
+  email: string | null;
+  confirmation_email_sent: boolean | null;
 }
 
 export interface BookingState extends Booking {
   payment: Payment | null;
+  receipt_number: string | null;
+  receipt_email_sent: boolean | null;
+  review_submitted: boolean;
 }
 
 export interface BookingCreated extends Booking {
   access_token: string;
+}
+
+export interface ReviewCreate {
+  rating: number;
+  comment: string;
+}
+
+export interface HotelReview extends ReviewCreate {
+  id: number;
+  created_at: string;
 }
