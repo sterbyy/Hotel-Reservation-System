@@ -61,6 +61,9 @@ async function readError(response: Response): Promise<ApiError> {
     detail = undefined;
   }
   if (typeof detail === "string" && detail) {
+    if (response.status === 503 && detail === "Database schema is incompatible") {
+      return new ApiError(503, "База данных не готова. Примените миграции (alembic upgrade head) и повторите попытку.");
+    }
     return new ApiError(response.status, detail);
   }
   if (Array.isArray(detail)) {

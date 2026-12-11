@@ -3,9 +3,12 @@ from decimal import Decimal
 from time import monotonic, sleep
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from app.main import create_app
 from app.models import Booking, Room
 
 STAY = {"check_in": "2030-06-10", "check_out": "2030-06-13", "guests": 2}
@@ -14,6 +17,17 @@ EMAIL = "guest@example.com"
 
 def booking_payload(room_id, stay=STAY):
     return {"room_id": room_id, **stay, "email": EMAIL}
+
+
+def test_incompatible_schema_returns_503(postgres):
+    _, settings = postgres
+    url = make_url(str(settings.database_url)).update_query_dict({"options": "-csearch_path=pg_catalog"})
+    app_settings = settings.model_copy(update={"database_url": url.render_as_string(hide_password=False)})
+    with TestClient(create_app(app_settings)) as client:
+        for path in ("/health", "/api/hotel/reviews"):
+            response = client.get(path)
+            assert response.status_code == 503
+            assert response.json() == {"detail": "Database schema is incompatible"}
 
 
 def test_health_and_openapi(client):
