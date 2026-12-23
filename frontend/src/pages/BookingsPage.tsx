@@ -135,7 +135,7 @@ export function BookingsPage() {
       <div className="list" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {saved.map((item) => {
           const loaded = states[item.id] ?? { kind: "loading" as const };
-          const cover = roomCover(item.roomId);
+          const cover = roomCover(item.roomCategory ?? item.roomName);
           const state = loaded.kind === "ready" ? loaded.state : null;
           const nights = nightsBetween(item.checkIn, item.checkOut);
           const working = busy === item.id;

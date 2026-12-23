@@ -11,7 +11,7 @@ interface Props {
 }
 
 export function RoomCard({ room, search, layout = "grid" }: Props) {
-  const cover = roomCover(room.id);
+  const cover = roomCover(room.category);
   const href = `/rooms/${room.id}${search ? `?${search}` : ""}`;
 
   return (

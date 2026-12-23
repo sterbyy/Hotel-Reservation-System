@@ -83,6 +83,7 @@ export function RoomPage() {
         token: created.access_token,
         roomId: created.room_id,
         roomName: room.data.name,
+        roomCategory: room.data.category,
         checkIn: created.check_in,
         checkOut: created.check_out,
         guests: created.guests,
@@ -145,7 +146,7 @@ export function RoomPage() {
 
       <div className="room">
         <div className="main">
-          <Gallery photos={roomGallery(current.id)} roomName={current.name} />
+          <Gallery photos={roomGallery(current.category)} roomName={current.name} />
           <h1 style={{ fontSize: 40, margin: "12px 0 0" }}>{current.name}</h1>
           <div className="mut">
             Категория «{categoryLabel(current.category)}» · до {guestsGenitive(current.capacity)}
