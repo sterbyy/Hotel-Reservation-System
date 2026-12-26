@@ -1,10 +1,13 @@
 """Booking and receipt email templates and optional SMTP delivery."""
 
+from contextlib import contextmanager
+from collections.abc import Iterator
 import logging
 import smtplib
 import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from html import escape
 from typing import Protocol
 
@@ -103,10 +106,21 @@ class SmtpEmailSender:
             settings.smtp_password.get_secret_value() if settings.smtp_password else None
         )
         self.from_email = settings.smtp_from_email
-        self.use_tls = settings.smtp_use_tls
-        self.configured = bool(self.host and self.from_email)
+        self.implicit_tls = self.port == 465
+        self.use_tls = settings.smtp_use_tls and not self.implicit_tls
+        self.configured = bool(self.host and self.from_email and (not self.user or self.password))
         if not self.configured:
-            logger.info("SMTP is not configured; email delivery is disabled")
+            missing = [
+                name
+                for name, value in (
+                    ("SMTP_HOST", self.host),
+                    ("SMTP_FROM_EMAIL", self.from_email),
+                    ("SMTP_PASSWORD", self.password or not self.user),
+                )
+                if not value
+            ]
+            # Names only. Uvicorn leaves INFO records of the app hidden, so warn.
+            logger.warning("SMTP is not configured; email delivery is disabled, missing: %s", ", ".join(missing))
 
     def send(self, content: EmailContent) -> bool:
         if not self.configured:
@@ -115,6 +129,8 @@ class SmtpEmailSender:
         message["From"] = self.from_email
         message["To"] = content.recipient
         message["Subject"] = content.subject
+        message["Date"] = formatdate(localtime=True)
+        message["Message-ID"] = make_msgid(domain=str(self.from_email).rpartition("@")[2] or None)
         message.set_content(content.text)
         message.add_alternative(content.html, subtype="html")
         if content.attachment is not None:
@@ -125,22 +141,43 @@ class SmtpEmailSender:
                 filename=content.attachment_name or "receipt.pdf",
             )
         try:
-            with smtplib.SMTP(self.host, self.port, timeout=10) as smtp:
-                smtp.ehlo()
-                if self.use_tls:
-                    smtp.starttls(context=ssl.create_default_context())
-                    smtp.ehlo()
-                if self.user:
-                    smtp.login(self.user, self.password or "")
+            with self.connect() as smtp:
                 smtp.send_message(message)
             return True
-        except (OSError, smtplib.SMTPException):
+        except (OSError, smtplib.SMTPException) as error:
             logger.error(
-                "SMTP delivery failed: type=%s booking_id=%d",
+                "SMTP delivery failed: %s code=%s type=%s booking_id=%d",
+                type(error).__name__,
+                getattr(error, "smtp_code", "-"),
                 content.kind,
                 content.booking_id,
             )
             return False
+
+    @contextmanager
+    def connect(self) -> Iterator[smtplib.SMTP]:
+        with self._connect() as smtp:
+            smtp.ehlo()
+            if self.use_tls:
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.ehlo()
+            if self.user:
+                if self.host == "smtp.gmail.com" and "PLAIN" in smtp.esmtp_features.get("auth", "").split():
+                    # Over verified TLS, report Gmail's first response. login() may
+                    # retry LOGIN after a 535 and obscure the original rejection.
+                    smtp.auth("PLAIN", lambda challenge=None: f"\0{self.user}\0{self.password or ''}")
+                else:
+                    smtp.login(self.user, self.password or "")
+            yield smtp
+
+    def _connect(self) -> smtplib.SMTP:
+        if self.implicit_tls:
+            return smtplib.SMTP_SSL(
+                self.host, self.port, timeout=10, context=ssl.create_default_context()
+            )
+        if self.user and not self.use_tls:
+            raise smtplib.SMTPNotSupportedError("SMTP login requires TLS")
+        return smtplib.SMTP(self.host, self.port, timeout=10)
 
 
 class BookingEmailService:

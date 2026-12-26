@@ -12,7 +12,7 @@ import {
   nightsLabel,
   plural,
 } from "../lib/format";
-import { stayFromParams, stayToParams, toStay } from "../lib/stay";
+import { hasErrors, stayFromParams, stayToParams, toStay, validateStay } from "../lib/stay";
 import type { StayDraft } from "../lib/stay";
 import { useAsync } from "../lib/useAsync";
 
@@ -24,9 +24,13 @@ export function ResultsPage() {
   const [maxPrice, setMaxPrice] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
 
+  // The period comes from the URL, so a hand-edited or outdated link is checked too.
+  const stayErrors = validateStay(stay);
+  const invalid = hasErrors(stayErrors);
+
   const rooms = useAsync(
-    (signal) => api.searchRooms(toStay(stay), signal),
-    [stay.check_in, stay.check_out, stay.guests],
+    async (signal) => (invalid ? [] : api.searchRooms(toStay(stay), signal)),
+    [stay.check_in, stay.check_out, stay.guests, invalid],
   );
 
   const search = stayToParams(stay).toString();
@@ -53,6 +57,11 @@ export function ResultsPage() {
     );
   }
 
+  function openSearch() {
+    setDraft(stay);
+    setEditing(true);
+  }
+
   const filtersActive = maxPrice.trim() !== "" || categories.length > 0;
 
   return (
@@ -62,7 +71,7 @@ export function ResultsPage() {
           <b>Сочи, Морской бриз</b> · {formatDateRange(stay.check_in, stay.check_out)} ·{" "}
           {guestsLabel(Number(stay.guests))} · {nightsLabel(nights)}
         </div>
-        <button className="out" type="button" onClick={() => setEditing((value) => !value)}>
+        <button className="out" type="button" onClick={() => (editing ? setEditing(false) : openSearch())}>
           {editing ? "Скрыть форму" : "Изменить поиск"}
         </button>
       </div>
@@ -132,7 +141,16 @@ export function ResultsPage() {
         </aside>
 
         <div className="list">
-          {rooms.loading ? (
+          {invalid ? (
+            <Empty
+              title="Проверьте параметры поиска"
+              description={Object.values(stayErrors).join(" ")}
+            >
+              <button className="out" type="button" onClick={openSearch}>
+                Изменить поиск
+              </button>
+            </Empty>
+          ) : rooms.loading ? (
             <RoomSkeletons count={3} />
           ) : rooms.error ? (
             <ErrorState error={rooms.error} onRetry={rooms.reload} />
@@ -141,7 +159,7 @@ export function ResultsPage() {
               title="Свободных номеров нет"
               description="На выбранные даты все подходящие номера заняты. Измените даты или уменьшите количество гостей."
             >
-              <button className="out" type="button" onClick={() => setEditing(true)}>
+              <button className="out" type="button" onClick={openSearch}>
                 Изменить поиск
               </button>
             </Empty>

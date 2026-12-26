@@ -21,6 +21,7 @@ from app.services import (
     BookingConflict,
     BookingNotFound,
     BookingService,
+    CheckInPast,
     RoomCapacityExceeded,
     RoomNotFound,
     RoomUnavailable,
@@ -70,7 +71,7 @@ BookingToken = Annotated[
     status_code=status.HTTP_201_CREATED,
     response_model=BookingCreatedResponse,
     responses={
-        400: {"model": ErrorResponse, "description": "Guest count exceeds room capacity"},
+        400: {"model": ErrorResponse, "description": "Guest count exceeds room capacity or check-in is in the past"},
         404: {"model": ErrorResponse, "description": "Room not found"},
         409: {"model": ErrorResponse, "description": "Room unavailable for the selected dates"},
     },
@@ -84,7 +85,7 @@ def book_room(
         return service.create(session, booking)
     except RoomNotFound as error:
         raise HTTPException(404, str(error)) from error
-    except RoomCapacityExceeded as error:
+    except (RoomCapacityExceeded, CheckInPast) as error:
         raise HTTPException(400, str(error)) from error
     except RoomUnavailable as error:
         raise HTTPException(409, str(error)) from error

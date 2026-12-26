@@ -38,6 +38,10 @@ class RoomUnavailable(Exception):
     pass
 
 
+class CheckInPast(Exception):
+    pass
+
+
 class BookingNotFound(Exception):
     pass
 
@@ -104,6 +108,8 @@ class BookingService:
     def create(self, session: Session, request: BookingCreate) -> BookingCreatedResponse:
         rooms = RoomRepository(session)
         bookings = BookingRepository(session)
+        if request.check_in < self.today():
+            raise CheckInPast("Check-in date is in the past")
 
         with session.begin():
             room = rooms.lock(request.room_id)

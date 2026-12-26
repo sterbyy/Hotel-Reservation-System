@@ -375,6 +375,7 @@ def test_cancellation_policy_boundaries(client, booking, clock, paid, days, expe
     rejected = client.post(url + "/payment", headers=headers, json={"outcome": "SUCCEEDED"})
     assert rejected.status_code == 409
     assert rejected.json() == {"detail": "Cancelled booking cannot be paid"}
+    clock(0)  # The room is bookable again until the check-in date passes.
     assert client.post("/api/bookings", json=booking_payload(data["room_id"])).status_code == 201
 
 

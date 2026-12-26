@@ -198,7 +198,7 @@ curl.exe -i -X POST "$bookingUrl/cancel" -H $accessHeader
 
 | HTTP | Условие | Тело JSON |
 | --- | --- | --- |
-| `400` | При бронировании превышена вместимость номера | `{"detail":"Guest count exceeds room capacity"}` |
+| `400` | При бронировании превышена вместимость номера или дата заезда уже прошла (по UTC) | `{"detail":"Guest count exceeds room capacity"}` |
 | `404` | Указанный номер отсутствует | `{"detail":"Room not found"}` |
 | `404` | Бронь недоступна по ID и токену | `{"detail":"Booking not found"}` |
 | `409` | Запрошенные даты пересекаются с бронью этого номера | `{"detail":"Room is unavailable for the selected dates"}` |

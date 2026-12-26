@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import smtplib
+import pytest
 from pypdf import PdfReader
 
 from app.config import Settings
@@ -198,3 +199,26 @@ def test_openapi_exposes_required_email_and_receipt_routes():
     assert booking_schema["properties"]["email"]["format"] == "email"
     assert "/api/bookings/{booking_id}/receipt" in spec["paths"]
     assert "/api/bookings/{booking_id}/receipt/resend" in spec["paths"]
+
+
+def test_implicit_tls_and_plaintext_login_protection(monkeypatch):
+    smtp = FakeSMTP()
+    monkeypatch.setattr(smtplib, "SMTP_SSL", lambda *args, **kwargs: smtp)
+    content = EmailComposer().booking_confirmation(
+        recipient="guest@example.com",
+        booking=SimpleNamespace(id=1, check_in=date.today(), check_out=date.today(),
+                                guests=1, total_price=100, status="PENDING"),
+        room=SimpleNamespace(name="Suite"),
+    )
+    assert SmtpEmailSender(configured_settings(smtp_port=465)).send(content)
+    assert not smtp.tls_started
+    assert smtp.logged_in == ("demo-user", "demo-password")
+    monkeypatch.setattr(smtplib, "SMTP", lambda *args, **kwargs: pytest.fail("plaintext"))
+    assert not SmtpEmailSender(configured_settings(smtp_use_tls=False)).send(content)
+
+
+def test_missing_password_is_reported_without_values(caplog):
+    sender = SmtpEmailSender(configured_settings(smtp_password=None))
+    assert not sender.configured
+    assert "SMTP_PASSWORD" in caplog.text
+    assert "demo-user" not in caplog.text

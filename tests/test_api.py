@@ -234,3 +234,13 @@ def test_concurrent_booking_requests(client, database, room_id):
 
     with Session(database) as session:
         assert session.scalar(select(func.count()).select_from(Booking)) == 1
+
+
+def test_booking_in_the_past_is_rejected(client, room_id):
+    body = {
+        "room_id": room_id, "check_in": "2020-06-10", "check_out": "2020-06-13",
+        "guests": 2, "email": "guest@example.com",
+    }
+    response = client.post("/api/bookings", json=body)
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Check-in date is in the past"}

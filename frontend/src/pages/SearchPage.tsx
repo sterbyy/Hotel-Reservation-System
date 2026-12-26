@@ -5,7 +5,7 @@ import { RoomCard } from "../components/RoomCard";
 import { SearchForm } from "../components/SearchForm";
 import { Empty, ErrorState, RoomSkeletons } from "../components/States";
 import { formatDateRange, nightsBetween, nightsLabel, plural } from "../lib/format";
-import { stayFromParams, stayToParams, toStay } from "../lib/stay";
+import { hasErrors, stayFromParams, stayToParams, toStay, validateStay } from "../lib/stay";
 import type { StayDraft } from "../lib/stay";
 import { useAsync } from "../lib/useAsync";
 
@@ -14,10 +14,13 @@ export function SearchPage() {
   const navigate = useNavigate();
   const [draft, setDraft] = useState<StayDraft>(() => stayFromParams(params));
 
+  const stayErrors = validateStay(draft);
+  const invalid = hasErrors(stayErrors);
+
   // The teaser list is live availability for the dates currently in the form.
   const preview = useAsync(
-    (signal) => api.searchRooms(toStay(draft), signal),
-    [draft.check_in, draft.check_out, draft.guests],
+    async (signal) => (invalid ? [] : api.searchRooms(toStay(draft), signal)),
+    [draft.check_in, draft.check_out, draft.guests, invalid],
   );
 
   const search = stayToParams(draft).toString();
@@ -41,9 +44,16 @@ export function SearchPage() {
         pending={preview.loading}
       />
 
-      <h2>Свободно на {formatDateRange(draft.check_in, draft.check_out)}</h2>
+      {invalid ? null : (
+        <h2>Свободно на {formatDateRange(draft.check_in, draft.check_out)}</h2>
+      )}
 
-      {preview.loading ? (
+      {invalid ? (
+        <Empty
+          title="Проверьте параметры поиска"
+          description={Object.values(stayErrors).join(" ")}
+        />
+      ) : preview.loading ? (
         <RoomSkeletons count={3} />
       ) : preview.error ? (
         <ErrorState error={preview.error} onRetry={preview.reload} />

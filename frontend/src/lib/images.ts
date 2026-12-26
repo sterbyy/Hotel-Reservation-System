@@ -1,4 +1,4 @@
-﻿/** Room photos are bundled by room category and shown in the supplied order. */
+/** Room photos are bundled by room category and shown in the supplied order. */
 export interface RoomPhoto {
   src: string;
   caption: string;

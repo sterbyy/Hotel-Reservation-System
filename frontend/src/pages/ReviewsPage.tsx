@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { Empty, ErrorState, Loading } from "../components/States";
-import { formatFullDate } from "../lib/format";
+import { formatFullDate, toIsoDate } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
 
 export function ReviewsPage() {
@@ -24,7 +24,7 @@ export function ReviewsPage() {
             <article key={review.id} className="card">
               <div className="cb">
                 <h3>Оценка {review.rating} из 5</h3>
-                <time className="mut" dateTime={review.created_at}>{formatFullDate(review.created_at.slice(0, 10))}</time>
+                <time className="mut" dateTime={review.created_at}>{formatFullDate(toIsoDate(new Date(review.created_at)))}</time>
                 <p className="review-comment">{review.comment}</p>
               </div>
             </article>
