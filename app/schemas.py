@@ -1,9 +1,11 @@
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, StringConstraints, model_validator,
+)
 
 from app.models import BookingStatus, PaymentStatus
 from app.payments import DemoPaymentOutcome
@@ -22,6 +24,7 @@ def parse_calendar_date(value: object) -> date:
 
 CalendarDate = Annotated[date, BeforeValidator(parse_calendar_date)]
 PositiveInteger = Annotated[int, Field(gt=0, le=2_147_483_647)]
+EmailAddress = Annotated[EmailStr, Field(max_length=320)]
 
 
 class ErrorResponse(BaseModel):
@@ -70,6 +73,7 @@ class RoomDetails(RoomSummary):
 class BookingCreate(Stay):
     room_id: Annotated[PositiveInteger, Field(strict=True)]
     guests: Annotated[PositiveInteger, Field(strict=True)]
+    email: EmailAddress
 
 
 class BookingResponse(BaseModel):
@@ -82,6 +86,8 @@ class BookingResponse(BaseModel):
     check_out: date
     guests: int
     total_price: Decimal
+    email: EmailAddress | None
+    confirmation_email_sent: bool | None
 
 
 class BookingCreatedResponse(BookingResponse):
@@ -103,3 +109,25 @@ class PaymentResponse(BaseModel):
 
 class BookingStateResponse(BookingResponse):
     payment: PaymentResponse | None
+    receipt_number: str | None = None
+    receipt_email_sent: bool | None = None
+    review_submitted: bool = False
+
+
+class ReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rating: Annotated[int, Field(strict=True, ge=1, le=5)]
+    comment: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=3, max_length=1000, pattern=r"^[^\x00]+$"),
+    ]
+
+
+class ReviewResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    rating: int
+    comment: str
+    created_at: datetime

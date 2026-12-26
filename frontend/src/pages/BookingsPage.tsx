@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { BookingState, DemoPaymentOutcome } from "../api/types";
+import { BookingReviewForm } from "../components/BookingReviewForm";
 import { StatusPill, paymentStatusLabel } from "../components/BookingStatus";
 import { Empty, InlineError, Loading, describeError } from "../components/States";
 import { formatFullDate, formatMoney, guestsLabel, nightsBetween, nightsLabel } from "../lib/format";
 import { roomCover } from "../lib/images";
-import { forgetBooking, loadBookings } from "../lib/storage";
+import { forgetBooking, isTemporaryStorage, loadBookings } from "../lib/storage";
 import type { SavedBooking } from "../lib/storage";
 
 type Loaded =
@@ -77,6 +78,24 @@ export function BookingsPage() {
     return act(item, (token) => api.payBooking(item.id, token, outcome));
   }
 
+  async function downloadReceipt(item: SavedBooking, receiptNumber: string) {
+    setBusy(item.id);
+    setActionError((current) => ({ ...current, [item.id]: null }));
+    try {
+      const blob = await api.downloadReceipt(item.id, item.token);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${receiptNumber}.pdf`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setActionError((current) => ({ ...current, [item.id]: error }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function cancel(item: SavedBooking) {
     setConfirming(null);
     await act(item, (token) => api.cancelBooking(item.id, token));
@@ -91,8 +110,7 @@ export function BookingsPage() {
       <>
         <h1>Мои брони</h1>
         <p className="lead">
-          Брони, созданные в этом браузере, появляются здесь вместе с кодом доступа. Прототип не
-          использует регистрацию, поэтому список хранится локально.
+          Здесь появятся брони, оформленные в этом браузере.
         </p>
         <Empty
           title="Броней пока нет"
@@ -110,17 +128,22 @@ export function BookingsPage() {
     <>
       <h1>Мои брони</h1>
       <p className="lead">
-        Состояние каждой брони запрашивается у сервера по коду доступа из этого браузера.
+        {isTemporaryStorage()
+          ? "Хранилище недоступно. Скачайте чек до обновления или закрытия страницы."
+          : "Брони доступны в этом профиле браузера до очистки данных сайта. Статусы обновляются с сервера."}
       </p>
 
       <div className="list" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {saved.map((item) => {
           const loaded = states[item.id] ?? { kind: "loading" as const };
-          const cover = roomCover(item.roomId);
+          const cover = roomCover(item.roomCategory ?? item.roomName);
           const state = loaded.kind === "ready" ? loaded.state : null;
           const nights = nightsBetween(item.checkIn, item.checkOut);
           const working = busy === item.id;
+          // One request at a time: finishing another action must not re-enable this one.
+          const locked = busy !== null;
           const payment = state?.payment ?? null;
+          const receiptNumber = payment?.status === "SUCCEEDED" ? state?.receipt_number : null;
 
           return (
             <article className="card row" key={item.id} id={`booking-${item.id}`}>
@@ -164,6 +187,20 @@ export function BookingsPage() {
                       </dd>
                     </>
                   ) : null}
+                  {receiptNumber ? (
+                    <>
+                      <dt>Квитанция</dt>
+                      <dd>{receiptNumber}</dd>
+                      <dt>Чек по почте</dt>
+                      <dd role="status">
+                        {state?.receipt_email_sent === true
+                          ? "Письмо с PDF принято почтовым сервером."
+                          : state?.receipt_email_sent === false
+                            ? "Отправка не удалась. Скачайте PDF или повторите отправку."
+                            : "Статус отправки неизвестен."}
+                      </dd>
+                    </>
+                  ) : null}
                 </dl>
 
                 {loaded.kind === "loading" ? (
@@ -172,8 +209,7 @@ export function BookingsPage() {
 
                 {loaded.kind === "missing" ? (
                   <div className="warn" role="status">
-                    Сервер не знает эту бронь или не принимает сохранённый код доступа. Возможно,
-                    база была пересоздана.
+                    Бронь удалена или доступ с этого устройства потерян.
                   </div>
                 ) : null}
 
@@ -201,7 +237,7 @@ export function BookingsPage() {
                       <button
                         className="out danger"
                         type="button"
-                        disabled={working}
+                        disabled={locked}
                         onClick={() => void cancel(item)}
                       >
                         {working ? "Отменяем…" : "Да, отменить"}
@@ -214,12 +250,24 @@ export function BookingsPage() {
                 ) : null}
 
                 <div className="actions">
+                  {receiptNumber ? (
+                    <button className="out" type="button" disabled={locked}
+                      onClick={() => void downloadReceipt(item, receiptNumber)}>
+                      Скачать PDF
+                    </button>
+                  ) : null}
+                  {receiptNumber && !state?.receipt_email_sent ? (
+                    <button className="out" type="button" disabled={locked}
+                      onClick={() => void act(item, (token) => api.resendReceipt(item.id, token))}>
+                      Повторить отправку письма
+                    </button>
+                  ) : null}
                   {state?.status === "PENDING" ? (
                     <>
                       <button
                         className="btn"
                         type="button"
-                        disabled={working}
+                        disabled={locked}
                         onClick={() => void pay(item, "SUCCEEDED")}
                       >
                         {working ? "Обрабатываем…" : "Оплатить (demo)"}
@@ -227,7 +275,7 @@ export function BookingsPage() {
                       <button
                         className="out"
                         type="button"
-                        disabled={working}
+                        disabled={locked}
                         onClick={() => void pay(item, "FAILED")}
                         title="Демонстрация неуспешного платежа: бронь остаётся в статусе ожидания"
                       >
@@ -240,7 +288,7 @@ export function BookingsPage() {
                     <button
                       className="out danger"
                       type="button"
-                      disabled={working || confirming === item.id}
+                      disabled={locked || confirming === item.id}
                       onClick={() => setConfirming(item.id)}
                     >
                       Отменить бронь
@@ -251,7 +299,7 @@ export function BookingsPage() {
                     <button
                       className="out"
                       type="button"
-                      disabled={working}
+                      disabled={locked}
                       onClick={() => void refresh(item)}
                     >
                       Обновить
@@ -265,12 +313,16 @@ export function BookingsPage() {
                   ) : null}
                 </div>
 
-                <details>
-                  <summary className="mut" style={{ cursor: "pointer", minHeight: 44 }}>
-                    Код доступа к брони
-                  </summary>
-                  <code className="token">{item.token}</code>
-                </details>
+                {state?.review_submitted ? (
+                  <Link to="/reviews">Отзыв опубликован</Link>
+                ) : state?.status === "CONFIRMED" ? (
+                  <BookingReviewForm bookingId={item.id} token={item.token}
+                    onSubmitted={() => setStates((current) => ({
+                      ...current,
+                      [item.id]: { kind: "ready", state: { ...state, review_submitted: true } },
+                    }))} />
+                ) : null}
+
               </div>
             </article>
           );

@@ -3,6 +3,8 @@ import type {
   BookingCreated,
   BookingState,
   DemoPaymentOutcome,
+  HotelReview,
+  ReviewCreate,
   RoomDetails,
   RoomSummary,
   Stay,
@@ -50,6 +52,32 @@ const FALLBACK: Record<number, string> = {
   503: "База данных недоступна. Попробуйте позже.",
 };
 
+/** Fixed English details from app/services.py, shown to the guest in Russian. */
+const DETAILS: Record<string, string> = {
+  "Booking not found": "Бронь не найдена или доступ к ней потерян.",
+  "Room not found": "Номер не найден.",
+  "Receipt not found": "Чек для этой брони не найден.",
+  "Guest count exceeds room capacity": "Гостей больше, чем вмещает номер.",
+  "Check-in date is in the past": "Дата заезда не может быть в прошлом.",
+  "Room is unavailable for the selected dates": "Номер уже занят на выбранные даты. Измените период.",
+  "Cancelled booking cannot be paid": "Отменённую бронь нельзя оплатить.",
+  "Confirmed booking cannot be paid again": "Бронь уже оплачена.",
+  "Booking cannot be cancelled on or after check-in": "Бронь нельзя отменить в день заезда и позже.",
+  "A successful payment receipt is not available": "Чек доступен только после успешной оплаты.",
+  "Only confirmed bookings can review the hotel": "Отзыв можно оставить только по оплаченной брони.",
+  "This booking already has a review": "По этой брони уже есть отзыв.",
+  "Database unavailable": FALLBACK[503],
+};
+
+const FIELDS: Record<string, string> = {
+  email: "Проверьте адрес электронной почты.",
+  check_in: "Проверьте дату заезда.",
+  check_out: "Проверьте дату выезда.",
+  guests: "Проверьте количество гостей.",
+  rating: "Выберите оценку от 1 до 5.",
+  comment: "Отзыв должен содержать от 3 до 1000 символов.",
+};
+
 /** The backend answers with either {detail: string} or {detail: ValidationIssue[]}. */
 async function readError(response: Response): Promise<ApiError> {
   let detail: unknown;
@@ -59,14 +87,18 @@ async function readError(response: Response): Promise<ApiError> {
     detail = undefined;
   }
   if (typeof detail === "string" && detail) {
-    return new ApiError(response.status, detail);
+    if (response.status === 503 && detail === "Database schema is incompatible") {
+      return new ApiError(503, "База данных не готова. Примените миграции (alembic upgrade head) и повторите попытку.");
+    }
+    return new ApiError(
+      response.status,
+      DETAILS[detail] ?? FALLBACK[response.status] ?? detail,
+    );
   }
   if (Array.isArray(detail)) {
     const issues = detail as ValidationIssue[];
-    const first = issues[0];
-    const message = first
-      ? `${first.loc.slice(1).join(".") || "запрос"}: ${first.msg}`
-      : FALLBACK[422];
+    const field = issues[0]?.loc.at(-1);
+    const message = FIELDS[String(field)] ?? FALLBACK[422];
     return new ApiError(response.status, message, issues);
   }
   return new ApiError(
@@ -82,7 +114,7 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function requestResponse(path: string, options: RequestOptions = {}): Promise<Response> {
   const { method = "GET", body, token, signal } = options;
   const headers: Record<string, string> = {};
   if (body !== undefined) {
@@ -110,7 +142,11 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (!response.ok) {
     throw await readError(response);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function request<T>(path: string, options?: RequestOptions): Promise<T> {
+  return (await (await requestResponse(path, options)).json()) as T;
 }
 
 function stayQuery(stay: Stay): string {
@@ -145,4 +181,16 @@ export const api = {
 
   cancelBooking: (bookingId: number, token: string) =>
     request<BookingState>(`/api/bookings/${bookingId}/cancel`, { method: "POST", token }),
+
+  downloadReceipt: async (bookingId: number, token: string) =>
+    (await requestResponse(`/api/bookings/${bookingId}/receipt`, { token })).blob(),
+
+  resendReceipt: (bookingId: number, token: string) =>
+    request<BookingState>(`/api/bookings/${bookingId}/receipt/resend`, { method: "POST", token }),
+
+  hotelReviews: (signal?: AbortSignal) =>
+    request<HotelReview[]>("/api/hotel/reviews", { signal }),
+
+  createReview: (bookingId: number, token: string, review: ReviewCreate) =>
+    request<HotelReview>(`/api/bookings/${bookingId}/review`, { method: "POST", token, body: review }),
 };

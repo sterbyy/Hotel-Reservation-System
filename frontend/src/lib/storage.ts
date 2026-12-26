@@ -12,6 +12,8 @@ export interface SavedBooking {
   token: string;
   roomId: number;
   roomName: string;
+  /** Optional for bookings saved before room categories were stored locally. */
+  roomCategory?: string;
   checkIn: string;
   checkOut: string;
   guests: number;
@@ -36,7 +38,14 @@ function isSaved(value: unknown): value is SavedBooking {
   );
 }
 
+let temporary: SavedBooking[] | undefined;
+
+export function isTemporaryStorage(): boolean {
+  return temporary !== undefined;
+}
+
 export function loadBookings(): SavedBooking[] {
+  if (temporary) return temporary;
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) {
@@ -53,9 +62,11 @@ function write(bookings: SavedBooking[]): void {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(bookings));
   } catch {
-    // Private-mode or blocked storage: the booking still exists on the server,
-    // and the confirmation screen shows the id and token for the guest to copy.
+    // Keep access during SPA navigation even if cookies/site storage are blocked.
+    temporary = bookings;
+    return;
   }
+  temporary = undefined;
 }
 
 export function saveBooking(booking: SavedBooking): SavedBooking[] {

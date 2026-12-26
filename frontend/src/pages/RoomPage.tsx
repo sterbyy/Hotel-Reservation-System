@@ -17,7 +17,7 @@ import {
 } from "../lib/format";
 import { roomGallery } from "../lib/images";
 import { MAX_GUESTS, hasErrors, stayFromParams, validateStay } from "../lib/stay";
-import { saveBooking } from "../lib/storage";
+import { isTemporaryStorage, saveBooking } from "../lib/storage";
 import { useAsync } from "../lib/useAsync";
 
 export function RoomPage() {
@@ -26,6 +26,7 @@ export function RoomPage() {
   const id = Number(roomId);
 
   const [draft, setDraft] = useState(() => stayFromParams(params));
+  const [email, setEmail] = useState("");
   const [touched, setTouched] = useState(false);
   const [booking, setBooking] = useState<BookingCreated | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -57,13 +58,15 @@ export function RoomPage() {
     [id, draft.check_in, draft.check_out, hasErrors(stayErrors)],
   );
 
-  const occupied = availability.data === false;
+  // While re-checking or after a failed check the previous answer is stale.
+  const occupied =
+    !availability.loading && !availability.error && availability.data === false;
   const blocked =
     hasErrors(stayErrors) || capacityError !== undefined || occupied || booking !== null;
 
   async function submit() {
     setTouched(true);
-    if (hasErrors(stayErrors) || capacityError || !room.data) {
+    if (blocked || submitting || !room.data) {
       return;
     }
     setSubmitting(true);
@@ -74,6 +77,7 @@ export function RoomPage() {
         check_in: draft.check_in,
         check_out: draft.check_out,
         guests,
+        email: email.trim(),
       });
       setBooking(created);
       saveBooking({
@@ -81,6 +85,7 @@ export function RoomPage() {
         token: created.access_token,
         roomId: created.room_id,
         roomName: room.data.name,
+        roomCategory: room.data.category,
         checkIn: created.check_in,
         checkOut: created.check_out,
         guests: created.guests,
@@ -143,7 +148,7 @@ export function RoomPage() {
 
       <div className="room">
         <div className="main">
-          <Gallery photos={roomGallery(current.id)} roomName={current.name} />
+          <Gallery photos={roomGallery(current.category)} roomName={current.name} />
           <h1 style={{ fontSize: 40, margin: "12px 0 0" }}>{current.name}</h1>
           <div className="mut">
             Категория «{categoryLabel(current.category)}» · до {guestsGenitive(current.capacity)}
@@ -160,7 +165,7 @@ export function RoomPage() {
           )}
         </div>
 
-        <aside className="bk">
+        <form className="bk" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           <div className="price">
             {formatMoney(current.nightly_rate)} <small>/ ночь</small>
           </div>
@@ -171,7 +176,7 @@ export function RoomPage() {
               type="date"
               value={draft.check_in}
               min={todayIso()}
-              disabled={booking !== null}
+              disabled={submitting || booking !== null}
               aria-invalid={touched && stayErrors.check_in ? true : undefined}
               onChange={(event) => {
                 const check_in = event.target.value;
@@ -193,7 +198,7 @@ export function RoomPage() {
               type="date"
               value={draft.check_out}
               min={addDaysIso(draft.check_in || todayIso(), 1)}
-              disabled={booking !== null}
+              disabled={submitting || booking !== null}
               aria-invalid={touched && stayErrors.check_out ? true : undefined}
               onChange={(event) =>
                 setDraft((value) => ({ ...value, check_out: event.target.value }))
@@ -213,7 +218,7 @@ export function RoomPage() {
               max={Math.min(current.capacity, MAX_GUESTS)}
               step={1}
               value={draft.guests}
-              disabled={booking !== null}
+              disabled={submitting || booking !== null}
               aria-invalid={
                 touched && (stayErrors.guests || capacityError) ? true : undefined
               }
@@ -223,6 +228,19 @@ export function RoomPage() {
               <span className="field-error">{stayErrors.guests}</span>
             ) : null}
             {capacityError ? <span className="field-error">{capacityError}</span> : null}
+          </label>
+
+          <label className="f">
+            Электронная почта
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={320}
+              value={email}
+              disabled={submitting || booking !== null}
+              onChange={(event) => setEmail(event.target.value)}
+            />
           </label>
 
           <div className="sum total">
@@ -257,21 +275,24 @@ export function RoomPage() {
           {booking ? (
             <div className="ok" role="status">
               <b>Бронь №{booking.id} создана</b>
+              {booking.confirmation_email_sent === true ? <span>Подтверждение отправлено на почту.</span> : null}
+              {booking.confirmation_email_sent === false ? <span>Письмо не отправлено. Бронь сохранена.</span> : null}
               <span>
                 {nightsLabel(nightsBetween(booking.check_in, booking.check_out))} ·{" "}
                 {guestsLabel(booking.guests)} · {formatMoney(booking.total_price)}
               </span>
               <span>
-                Код доступа выдаётся один раз. Он сохранён в этом браузере — сохраните копию, если
-                будете открывать бронь в другом:
+                {isTemporaryStorage()
+                  ? "Браузер не сохранил бронь на устройстве. Перейдите к оплате и скачайте чек до обновления страницы."
+                  : "Откройте «Мои брони» в этом браузере. После очистки данных сайта доступ пропадёт."}
               </span>
-              <code className="token">{booking.access_token}</code>
+              <span>После успешной демооплаты отправим PDF-чек на {email.trim()}.</span>
               <Link className="btn" to={`/bookings#booking-${booking.id}`}>
                 Перейти к оплате
               </Link>
             </div>
           ) : (
-            <button className="btn" type="button" onClick={submit} disabled={blocked || submitting}>
+            <button className="btn" type="submit" disabled={blocked || submitting}>
               {submitting ? "Создаём бронь…" : "Забронировать"}
             </button>
           )}
@@ -279,7 +300,7 @@ export function RoomPage() {
           <div className="note">
             Оплата демонстрационная: банковские реквизиты не запрашиваются и деньги не списываются.
           </div>
-        </aside>
+        </form>
       </div>
     </>
   );

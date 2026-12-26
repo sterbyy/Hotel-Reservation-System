@@ -1,6 +1,10 @@
 # Hotel Reservation System
 
-Учебный прототип: backend на FastAPI, Pydantic, SQLAlchemy и PostgreSQL, интерфейс гостя на React и Vite в каталоге [`frontend/`](frontend). Гость может найти свободный номер, создать бронь и использовать выданный токен для просмотра, демонстрационной оплаты и отмены.
+Учебный прототип: backend на FastAPI, Pydantic, SQLAlchemy и PostgreSQL, интерфейс гостя на React и Vite в каталоге [`frontend/`](frontend). Гость может найти свободный номер, создать бронь и открыть «Мои брони» в том же браузере без ввода кода. Сервер проверяет доступ к каждой брони.
+
+## Письма и PDF
+
+Из каталога проекта запустите в PowerShell `.\.venv\Scripts\python.exe setup_mail.py`. Возьмите адрес SMTP и пароль приложения у почтового провайдера. Мастер спрашивает адрес отправителя, проверяет вход по TLS, обновляет локальный `.env` и по желанию отправляет тестовое письмо. Логин Gmail — полный адрес аккаунта, в котором создан пароль приложения, а не название этого пароля. Перезапустите API и оформите новую бронь на свой адрес. Подтверждение приходит при создании, PDF — после успешной демооплаты. При отказе сервера повторите отправку чека в «Моих бронях». Принятие письма сервером не гарантирует попадания во входящие. Не публикуйте `.env`.
 
 [API-контракт](docs/API_CONTRACT.md) · [Схема PostgreSQL](docs/DB_CONTRACT.md) · [Паттерны и UML](docs/DESIGN_PATTERNS.md) · [Use Cases и последовательности](docs/USE_CASES.md) · [Интерфейс](docs/FRONTEND.md) · [SAST](docs/SAST.md)
 
@@ -26,7 +30,7 @@
 
 3. В `.env` укажите свой `DATABASE_URL` с драйвером `postgresql+psycopg`. Специальные символы в пароле URL-кодируйте. Задайте `CORS_ORIGINS` через запятую, если React запускается на другом origin. Пример разрешает `http://localhost:5173`. Переменные процесса имеют приоритет над `.env`.
 
-4. Примените миграции к отдельной локальной базе прототипа. Если на ней уже применена `0001_prototype`, команда установит следующую ревизию с сохранением данных.
+4. Примените миграции к отдельной локальной базе прототипа. Повторяйте `upgrade head` после получения изменений, которые добавляют ревизии. Обновление с `0002_booking_lifecycle` добавляет email, квитанции и отзывы с сохранением существующих броней.
 
    ```powershell
    .\.venv\Scripts\alembic.exe upgrade head
@@ -70,6 +74,7 @@ npm run dev
 Интерфейс открывается на `http://localhost:5173`. Dev-сервер проксирует `/api` и `/health` на `http://127.0.0.1:8000`, поэтому браузер остаётся на одном origin и CORS в dev не требуется. Другой адрес backend задаётся переменной `VITE_PROXY_TARGET`, а сборка для отдельного хоста — переменной `VITE_API_BASE_URL`. Пример конфигурации лежит в `frontend/.env.example`; файл `.env` не попадает в Git.
 
 ```powershell
+npm test         # тесты хранилища броней
 npm run build    # проверка типов и production-сборка в frontend/dist
 npm run preview  # просмотр сборки
 ```
@@ -135,7 +140,7 @@ GET /api/rooms/1
 POST /api/bookings
 Content-Type: application/json
 
-{"room_id":1,"check_in":"2030-06-10","check_out":"2030-06-13","guests":2}
+{"room_id":1,"check_in":"2030-06-10","check_out":"2030-06-13","guests":2,"email":"guest@example.com"}
 ```
 
 `201 Created`
@@ -149,6 +154,8 @@ Content-Type: application/json
   "check_out": "2030-06-13",
   "guests": 2,
   "total_price": "75001.50",
+  "email": "guest@example.com",
+  "confirmation_email_sent": false,
   "access_token": "<токен из ответа создания>"
 }
 ```
@@ -175,13 +182,14 @@ $rooms = Invoke-RestMethod "$base/api/rooms/search?check_in=$checkIn&check_out=$
 $room = $rooms | Where-Object { $_.name -eq 'Standard Twin (Demo)' } | Select-Object -First 1
 if (-not $room) { throw 'Standard Twin (Demo) недоступен на выбранные даты' }
 
-$body = @{room_id = $room.id; check_in = $checkIn; check_out = $checkOut; guests = 2}
+$body = @{room_id = $room.id; check_in = $checkIn; check_out = $checkOut; guests = 2; email = 'guest@example.com'}
 $booking = Invoke-RestMethod "$base/api/bookings" -Method Post -ContentType 'application/json' -Body ($body | ConvertTo-Json)
 $bookingUrl = "$base/api/bookings/$($booking.id)"
 $bookingHeaders = @{'X-Booking-Access-Token' = $booking.access_token}
 
 Invoke-RestMethod $bookingUrl -Headers $bookingHeaders
 Invoke-RestMethod "$bookingUrl/payment" -Method Post -Headers $bookingHeaders -ContentType 'application/json' -Body '{"outcome":"SUCCEEDED"}'
+Invoke-WebRequest "$bookingUrl/receipt" -Headers $bookingHeaders -OutFile 'demo-receipt.pdf'
 Invoke-RestMethod "$bookingUrl/cancel" -Method Post -Headers $bookingHeaders
 ```
 
@@ -189,7 +197,9 @@ Invoke-RestMethod "$bookingUrl/cancel" -Method Post -Headers $bookingHeaders
 
 ## Интеграция с командной схемой
 
-В доступных ветках ещё нет общей схемы БД и frontend-контракта. Миграции `0001_prototype` и `0002_booking_lifecycle`, а также валюта KZT требуют проверки владельцем БД. Новая миграция сохраняет старые брони. Для них нет токенов, поэтому управлять ими через новые endpoints нельзя. На общей БД применяйте согласованные миграции команды. [Что проверить перед переносом](docs/DB_CONTRACT.md#решения-команды-перед-подключением)
+Миграции до `0004_hotel_reviews` включительно и валюта KZT требуют проверки владельцем БД перед переносом в общую схему. Новым броням нужен email, старые записи сохраняются. Брони из `0001_prototype` без токена остаются недоступны для управления. [Что проверить перед переносом](docs/DB_CONTRACT.md#решения-команды-перед-подключением)
+
+В React квитанция доступна по кнопке **Скачать PDF** в разделе **Мои брони** после успешной демооплаты. Там же можно оставить один отзыв об отеле по подтверждённой брони. Публичный список находится в разделе **Отзывы**. Email используется для подтверждения и отправки квитанции при настроенном SMTP. [Настройки почты и PDF](docs/EMAIL_RECEIPT_FLOW.md)
 
 Репозитории формируют параметризованные SQL-запросы. Пул создаётся при запуске экземпляра приложения, сессия выделяется на запрос. Создание, оплата и отмена сначала блокируют строку номера. Оплата и отмена затем блокируют строку брони и сохраняют состояние брони и платежа одной транзакцией. События демо-уведомления и аудита публикуются после commit.
 
