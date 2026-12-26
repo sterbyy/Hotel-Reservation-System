@@ -7,6 +7,7 @@ from app.models import BookingStatus, PaymentStatus
 
 logger = logging.getLogger(__name__)
 
+aaaaaaa = 1111111111
 
 class BookingEventType(StrEnum):
     CREATED = "CREATED"
