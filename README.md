@@ -1,5 +1,8 @@
 # Hotel Reservation System
 
+Ссылка на видео с экзамена 
+https://drive.google.com/file/d/1M_ZMmlUMLJSUBdpPlPeH3yXw-AZkf-Mq/view?usp=drivesdk
+
 Учебный прототип: backend на FastAPI, Pydantic, SQLAlchemy и PostgreSQL, интерфейс гостя на React и Vite в каталоге [`frontend/`](frontend). Гость может найти свободный номер, создать бронь и открыть «Мои брони» в том же браузере без ввода кода. Сервер проверяет доступ к каждой брони.
 
 ## Письма и PDF
